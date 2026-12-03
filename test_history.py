@@ -33,6 +33,27 @@ class HistoryTests(unittest.TestCase):
         self.assertTrue(store.search("",title="記憶設計",path=self.db)["results"])
         with self.assertRaises(ValueError): store.search("記憶",after="yesterday",path=self.db)
 
+    def test_newest_sort_dedupe_and_later_mentions(self):
+        cid=store.put_conversation(self.c,"claude","s1","存檔進度")
+        old=store.put_message(self.c,cid,"1",1,"assistant","dialogue","2026-11-28T08:00:00Z","大教堂 存檔 1268 "*400+"大教堂 存檔",self.root/"a.jsonl","line:1")
+        store.put_message(self.c,cid,"2",2,"assistant","dialogue","2026-11-30T08:00:00Z","大教堂 存檔 1277",self.root/"a.jsonl","line:2")
+        new=store.put_message(self.c,cid,"3",3,"assistant","dialogue","2026-12-01T04:25:00Z","大教堂 存檔 1279",self.root/"a.jsonl","line:3")
+        other=store.put_conversation(self.c,"claude","s2","別的")
+        store.put_message(self.c,other,"1",1,"user","dialogue","2026-12-02T00:00:00Z","大教堂 存檔",self.root/"b.jsonl","line:1")
+        self.c.commit()
+        hits=store.search("大教堂 存檔",path=self.db)["results"]
+        ids=[h["message_id"] for h in hits]
+        self.assertEqual(len(ids),len(set(ids)))                     # 長訊息切成多段也只列一次
+        self.assertEqual(len(ids),4)
+        first=next(h for h in hits if h["message_id"]==old)
+        self.assertEqual(first["later_in_conversation"]["count"],2)   # 同一個對話後面還有兩則提到
+        self.assertTrue(first["later_in_conversation"]["latest_timestamp"].startswith("2026-12-01T04:25"))
+        last=next(h for h in hits if h["message_id"]==new)
+        self.assertEqual(last["later_in_conversation"]["count"],0)    # 別的對話不算
+        newest=store.search("大教堂 存檔",sort="newest",path=self.db)["results"]
+        self.assertEqual([h["timestamp"][:10] for h in newest],["2026-12-02","2026-12-01","2026-11-30","2026-11-28"])
+        with self.assertRaises(ValueError): store.search("大教堂",sort="random",path=self.db)
+
     def test_two_character_cjk_uses_bigram_index(self):
         cid=store.put_conversation(self.c,"claude","s2","t")
         mid=store.put_message(self.c,cid,"1",1,"user","dialogue","2026-05-01T12:00:00Z","我們討論記憶整理的做法",self.root/"a.jsonl","line:1")
@@ -209,6 +230,8 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(imp.run(config,self.db)["updated"],1)
         self.assertEqual(imp.run(config,self.db)["unchanged"],1)
         row["message"]["content"]="修改內容"; p.write_text(json.dumps(row)+"\n")
+        # 同樣長度、同一秒內改寫時大小和修改時間都沒變，匯入會判成沒改（tmpfs 上常見）；把時間往後推，測的是改寫本身
+        st=p.stat(); __import__("os").utime(p,(st.st_atime,st.st_mtime+5))
         imp.run(config,self.db)
         self.assertFalse(store.search("原始紀錄",path=self.db)["results"])
         self.assertTrue(store.search("修改內容",path=self.db)["results"])
