@@ -91,8 +91,13 @@ def import_jsonl(c,path,provider,tail=None,spec=None):
     # Codex rollout filenames contain a full UUID; metadata overrides this fallback.
     match=re.search(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",sid)
     if match and not tail.get("sid"): sid=match[0]
+    turns=(spec or {}).get("format")=="turns"
     for line_no,o in rows:
-        if provider=="codex" and o.get("type")=="session_meta":
+        if turns:
+            # One message per line: {"at","session","who":"user"|"agent","text","msg_id"}; written by tools that
+            # receive conversations from elsewhere (an assistant hosted on another platform), not by this machine.
+            sid=o.get("session",sid)
+        elif provider=="codex" and o.get("type")=="session_meta":
             p=o.get("payload") or {}; sid=p.get("id",sid); project=p.get("cwd","")
         elif provider=="gemini" and o.get("sessionId"):
             sid=o["sessionId"]; project=o.get("projectHash","")
@@ -105,7 +110,11 @@ def import_jsonl(c,path,provider,tail=None,spec=None):
         if cid is None:
             cid=put_conversation(c,provider,sid,project=project,created=o.get("timestamp") or o.get("startTime"))
         timestamp=o.get("timestamp") or o.get("at"); entries=[]; parent=None
-        if provider=="rooms":
+        if turns:
+            if o.get("text") and o.get("who") in ("user","agent"):
+                entries=[(o.get("msg_id") or f"line:{line_no}","user" if o["who"]=="user" else "assistant","dialogue",o["text"])]
+            title=title or f"{provider} {sid}"
+        elif provider=="rooms":
             # The room log is the only record of what the user says on the room page; no session has it.
             if o.get("type")=="post" and o.get("text"):
                 role="user" if o.get("from") in ((spec or {}).get("users") or ()) else "assistant"
@@ -276,12 +285,12 @@ def run(config_path=ROOT/"sources.json",db=DB,only=None,wait=120):
         updated=skipped=failed=0
         for spec,p in discover(config):
             provider=spec["provider"]
-            if only and provider not in only: continue
+            if only and provider not in only and spec.get("format")!="turns": continue
             st=p.stat(); old=c.execute("SELECT size,mtime FROM files WHERE path=?",(str(p),)).fetchone()
             version=c.execute("SELECT version FROM file_parsers WHERE path=?",(str(p),)).fetchone()
             expected_version="5" if p.suffix==".md" else PARSER_VERSION
             if old and tuple(old)==(st.st_size,st.st_mtime_ns) and version and version[0]==expected_version: skipped+=1; continue
-            tailable=provider in TAILABLE and p.name.endswith(".jsonl")
+            tailable=(provider in TAILABLE or spec.get("format")=="turns") and p.name.endswith(".jsonl")
             tail=read_tail(c,str(p)) if tailable and version and version[0]==expected_version and st.st_size>=(old[0] if old else 0) else None
             try:
                 if tail:

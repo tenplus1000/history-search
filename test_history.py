@@ -165,6 +165,20 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(len(store.search("新寫",path=db)["results"]),1)
         self.assertEqual(store.search("舊內容",path=db)["results"],[])
 
+    def test_turns_format_from_another_platform(self):
+        folder=self.root/"uploaded"; folder.mkdir(); p=folder/"2026-12.jsonl"
+        p.write_text("\n".join(json.dumps(r,ensure_ascii=False) for r in [
+            {"at":"2026-12-12T08:56:36+0000","session":"agent-x","who":"user","text":"測試一下卸任主持","msg_id":"t:1"},
+            {"at":"2026-12-12T08:57:10+0000","session":"agent-x","who":"agent","text":"卸任成功了","msg_id":"t:2"}])+"\n",encoding="utf-8")
+        conf=self.sources({"provider":"muse","path":str(folder),"glob":"*.jsonl","format":"turns"}); db=self.root/"turns.sqlite3"
+        imp.run(conf,db)
+        hits=store.search("卸任",provider="muse",path=db)["results"]
+        self.assertEqual(sorted(h["role"] for h in hits),["assistant","user"])
+        with p.open("a",encoding="utf-8") as fh:
+            fh.write(json.dumps({"at":"2026-12-12T09:00:00+0000","session":"agent-x","who":"user","text":"再回去當主持","msg_id":"t:3"},ensure_ascii=False)+"\n")
+        imp.run(conf,db,only=imp.TAILABLE,wait=0)
+        self.assertEqual(len(store.search("再回去當主持",provider="muse",path=db)["results"]),1)
+
     def test_room_log_finds_what_the_user_said_on_the_room_page(self):
         folder=self.root/"rooms"; folder.mkdir(); p=folder/"R37.jsonl"
         post=lambda seq,who,name,t: json.dumps({"seq":seq,"at":"2026-11-07T01:00:00+00:00","room_id":"R37","type":"post","from":who,"from_name":name,"text":t},ensure_ascii=False)+"\n"
