@@ -70,6 +70,12 @@ dates taken from file names such as `20260413_101500.md`, default UTC), `speaker
 labels and their role) and `provider_from_subfolder` (treat `<path>/claude/...` as provider `claude`).
 See `sources.example.json`.
 
+Conversations whose "user" side is a program (a tool's test run, a page relaying for the person) can be
+listed in `program-conversations.txt` next to `sources.json` (one conversation id per line, `#` starts a
+comment; another file can be set with the top-level key `program_conversations`). Their user messages are
+stored with role `program`, so a search for what the person said does not find them. Adding an id later
+re-reads that conversation's files on the next import.
+
 Imports are incremental per file. When a source file is deleted, what was imported from it stays in the
 database. The database can always be rebuilt from the sources.
 

@@ -158,7 +158,10 @@ def import_jsonl(c,path,provider,tail=None,spec=None):
                 if o.get("toolCalls"): entries.append((native+":tools","tool","tool",json.dumps(o["toolCalls"],ensure_ascii=False)))
         for ei,(native,role,kind,body) in enumerate(entries):
             if not body: continue
-            if not title and role=="user" and kind=="dialogue": title=body.strip().split("\n")[0][:150]
+            # A conversation a program drove (a tool's test, a page relaying for the user): its "user" side is the
+            # program, not the person, so it is never found as something the user said.
+            if role=="user" and sid in PROGRAM_SIDS: role="program"
+            if not title and role in ("user","program") and kind=="dialogue": title=body.strip().split("\n")[0][:150]
             put_message(c,cid,native,line_no*1000+ei,role,kind,timestamp,body,path,f"line:{line_no}",parent)
         if entries: put_conversation(c,provider,sid,title,project,updated=timestamp)
     return {**mark,"sid":sid,"project":project,"title":title}
@@ -239,6 +242,16 @@ def discover(config):
 
 
 TAILABLE=("claude","codex","gemini","rooms")
+PROGRAM_SIDS=set()
+
+
+def program_sids(config):
+    """Conversation ids whose user side is a program, one per line ('#' starts a comment). Tools that start
+    conversations append their ids here; the file defaults to program-conversations.txt next to sources.json."""
+    path=Path(config.get("program_conversations") or ROOT/"program-conversations.txt").expanduser()
+    try: lines=path.read_text(encoding="utf-8").splitlines()
+    except OSError: return set()
+    return {l.split("#")[0].strip() for l in lines if l.split("#")[0].strip()}
 
 
 def lock_import(lock,wait):
@@ -282,8 +295,15 @@ def run(config_path=ROOT/"sources.json",db=DB,only=None,wait=120):
             c.execute("DELETE FROM files WHERE instr(path,'/.ipynb_checkpoints/')>0")
             c.execute("DELETE FROM file_parsers WHERE instr(path,'/.ipynb_checkpoints/')>0")
             c.executemany("DELETE FROM messages WHERE id=? AND NOT EXISTS(SELECT 1 FROM origins o WHERE o.message_id=messages.id)",checkpoint_ids)
+        PROGRAM_SIDS.clear(); PROGRAM_SIDS.update(program_sids(config))
+        # Ids added to the list since the last run: re-read their files in full so earlier lines get the new role.
+        c.execute("CREATE TABLE IF NOT EXISTS program_seen(sid TEXT PRIMARY KEY)")
+        fresh=PROGRAM_SIDS-{r[0] for r in c.execute("SELECT sid FROM program_seen")}
         updated=skipped=failed=0
         for spec,p in discover(config):
+            if fresh and any(s in p.name for s in fresh):
+                with c:
+                    for table in ("files","file_parsers","file_tails"): c.execute(f"DELETE FROM {table} WHERE path=?",(str(p),))
             provider=spec["provider"]
             if only and provider not in only and spec.get("format")!="turns": continue
             st=p.stat(); old=c.execute("SELECT size,mtime FROM files WHERE path=?",(str(p),)).fetchone()
@@ -315,6 +335,7 @@ def run(config_path=ROOT/"sources.json",db=DB,only=None,wait=120):
                 if updated%20==0 or provider=="chatgpt": print(f"imported={updated} skipped={skipped} latest={p.name}",flush=True)
             except Exception as e:
                 failed+=1; print(f"FAILED {p}: {e}",file=sys.stderr,flush=True)
+        with c: c.executemany("INSERT OR IGNORE INTO program_seen VALUES(?)",[(x,) for x in fresh])
         backfill_cjk(c)
         c.close()
         result={"updated":updated,"unchanged":skipped,"failed":failed}; print(json.dumps(result),flush=True)

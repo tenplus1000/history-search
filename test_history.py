@@ -192,6 +192,23 @@ class HistoryTests(unittest.TestCase):
         imp.run(conf,db,only=imp.TAILABLE)
         self.assertEqual(len(store.search("再改標題",provider="rooms",path=db)["results"]),1)
 
+    def test_a_conversation_a_program_drove_is_not_the_users_words(self):
+        folder=self.root/"cl"/"-w"; folder.mkdir(parents=True)
+        line=lambda u,role,t: json.dumps({"uuid":u,"type":role,"timestamp":"2026-12-17T01:00:00Z","message":{"role":role,"content":t}},ensure_ascii=False)+"\n"
+        (folder/"prog-1.jsonl").write_text(line("a","user","記住暗號：藍色")+line("b","assistant","好"))
+        (folder/"mine-1.jsonl").write_text(line("c","user","記住暗號：我自己說的"))
+        conf=self.sources({"provider":"claude","path":str(self.root/"cl"),"glob":"*/*.jsonl"}); db=self.root/"prog.sqlite3"
+        imp.run(conf,db)
+        self.assertEqual(len(store.search("暗號",role="user",path=db)["results"]),2)
+        # 後來才知道 prog-1 是程式開的：加進清單，下次匯入就把它的 user 那一方改成 program
+        cfg=json.loads(conf.read_text()); cfg["program_conversations"]=str(self.root/"programs.txt"); conf.write_text(json.dumps(cfg))
+        (self.root/"programs.txt").write_text("prog-1  # 測試頁面開的\n")
+        imp.run(conf,db)
+        users=store.search("暗號",role="user",path=db)["results"]
+        self.assertEqual(len(users),1)
+        self.assertIn("我自己說的",json.dumps(users[0],ensure_ascii=False))
+        self.assertEqual(len(store.search("暗號",role="program",path=db)["results"]),1)
+
     def test_markdown_uuid_not_clock(self):
         p=self.root/"forum"/"claude"/"20260413_718b4f17.md"; p.parent.mkdir(parents=True)
         p.write_text("# Claude conversation\n\n## User\n記憶搜尋\n")

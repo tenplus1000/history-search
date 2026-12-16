@@ -3,3 +3,4 @@ __pycache__/
 data/
 config-backups/
 sources.json
+program-conversations.txt
