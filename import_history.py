@@ -238,7 +238,9 @@ def discover(config):
             if p in seen or not p.is_file(): continue
             if ".ipynb_checkpoints" in p.parts: continue
             if spec.get("exclude") and any(x in p.parts for x in spec["exclude"]): continue
-            seen.add(p); yield spec,p
+            # "provider_from": "folder": one folder per source under a shared root (e.g. each assistant hosted
+            # elsewhere syncs into its own folder); the folder name is the provider, so a new one needs no config.
+            seen.add(p); yield ({**spec,"provider":p.parent.name} if spec.get("provider_from")=="folder" else spec),p
 
 
 TAILABLE=("claude","codex","gemini","rooms")

@@ -68,6 +68,10 @@ Tool calls and reasoning are excluded from search unless `include_tools` is set.
 Optional keys for markdown sources: `exclude` (folder names to skip), `project`, `timezone` (used for
 dates taken from file names such as `20260413_101500.md`, default UTC), `speakers` (extra `**Name**`
 labels and their role) and `provider_from_subfolder` (treat `<path>/claude/...` as provider `claude`).
+
+Any source can set `"provider_from": "folder"`: each file's folder name becomes its provider. Use it for a root with one
+folder per source, for example `"path": ".../turns-remote", "glob": "*/*.jsonl", "format": "turns"`, where every assistant
+hosted elsewhere syncs into its own folder: a newly connected one is searchable without changing the config.
 See `sources.example.json`.
 
 Conversations whose "user" side is a program (a tool's test run, a page relaying for the person) can be

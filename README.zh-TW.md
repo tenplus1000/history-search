@@ -63,6 +63,8 @@ args = ["/path/to/history-search/server.py"]
 
 markdown 來源可另加：`exclude`（要略過的資料夾名稱）、`project`、`timezone`（從 `20260413_101500.md` 這類檔名取日期時用的時區，預設 UTC）、`speakers`（額外的 `**名字**` 標記與對應角色）、`provider_from_subfolder`（把 `<path>/claude/...` 當成 provider `claude`）。範例見 `sources.example.json`。
 
+任何來源都可以加 `"provider_from": "folder"`：每個檔案的資料夾名稱就是它的 provider。適合「一個來源一個資料夾」的根目錄，例如 `"path": ".../turns-remote", "glob": "*/*.jsonl", "format": "turns"`，每個在別的平台上的助理各自同步到自己的資料夾：新接上的不用改設定就搜得到。
+
 匯入以檔案為單位做增量。來源檔被刪掉時，已經匯入的內容會留在資料庫裡。資料庫隨時可以從來源重建。
 
 ## 搜尋說明

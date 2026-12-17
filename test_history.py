@@ -272,3 +272,13 @@ class HistoryTests(unittest.TestCase):
 
 
 if __name__=="__main__": unittest.main()
+
+
+def test_provider_from_folder(tmp_path):
+    import import_history as ih
+    for name in ("alpha-bot", "beta-bot"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "2026-12.jsonl").write_text('{"at":"2026-12-01T00:00:00+0000","session":"s","who":"user","text":"hi"}\n')
+    got = [(spec["provider"], p.parent.name) for spec, p in ih.discover({"sources": [
+        {"provider": "remote", "provider_from": "folder", "path": str(tmp_path), "glob": "*/*.jsonl", "format": "turns"}]})]
+    assert sorted(got) == [("alpha-bot", "alpha-bot"), ("beta-bot", "beta-bot")]
