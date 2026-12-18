@@ -1,3 +1,5 @@
+![history-search — 搜尋過往的 AI 對話，精確找回出處。](assets/cover.png)
+
 # history-search
 
 [English](README.md) | 繁體中文

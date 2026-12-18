@@ -1,3 +1,5 @@
+![history-search — Search past AI conversations with exact sources.](assets/cover.png)
+
 # history-search
 
 English | [繁體中文](README.zh-TW.md)
