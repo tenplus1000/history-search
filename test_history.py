@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from contextlib import closing
 from unittest import mock
 from pathlib import Path
 import store
@@ -151,7 +152,7 @@ class HistoryTests(unittest.TestCase):
         imp.run(conf,db)
         with p.open("a") as f: f.write(msg("後來那句"))
         imp.run(conf,db,only=imp.TAILABLE)
-        with store.connect(db) as c:
+        with closing(store.connect(db)) as c:
             self.assertEqual([r[0] for r in c.execute("SELECT native_id FROM conversations")],["real-id"])
 
     def test_shrunk_file_is_imported_again_from_the_start(self):

@@ -9,7 +9,7 @@ conversations: Claude Code and Codex sessions, Gemini CLI sessions, a ChatGPT da
 markdown notes, all in one SQLite database. Every result points back to the exact source: file and
 line for JSONL, JSON pointer and conversation URL for ChatGPT.
 
-No model, no embeddings, no API key, no network port. Original files are never modified.
+The default local setup needs no model, embeddings, API key or network port. Original files are never modified.
 
 ## Install
 
@@ -92,10 +92,59 @@ database. The database can always be rebuilt from the sources.
   `記憶整理`. Other one- and two-character terms fall back to a scan.
 - Search is literal, not semantic: if nothing comes back, try other words.
 
+## Optional read-only access over a tailnet
+
+Keep the database on the laptop. On the laptop, run these commands from the checkout after import.
+Replace `archive@client` with a **dedicated remote OS account**. The pipe delivers the key once over
+SSH without displaying it. Use a new name and destination for each client.
+
+```sh
+.venv/bin/python remote_server.py issue reader --rpm 10 --max-chars 8000 |
+  ssh archive@client 'umask 077 && mkdir -p ~/.config/history-search && set -C && cat > ~/.config/history-search/reader.key'
+.venv/bin/python remote_server.py list
+.venv/bin/python remote_server.py serve
+```
+
+The gateway binds only to `127.0.0.1:8789`. In another terminal, check `tailscale serve status`,
+choose an unused HTTPS port and run `tailscale serve --bg --https=9443 http://127.0.0.1:8789`.
+Limit access to the client with tailnet policy. Keep Funnel and public forwarding off. On WSL,
+run Serve on the side that can reach the listener, e.g. `tailscale.exe` with localhost forwarding.
+
+On the client, install the project with `uv sync` or copy just `remote_mcp.py` and install
+`mcp>=1.12,<2` in a Python 3.11+ environment. Configure the trusted MCP host to run the following
+stdio command with both environment variables. Use the HTTPS URL printed by Serve. Loopback HTTP
+is also accepted for a local SSH tunnel.
+
+```sh
+export HISTORY_SEARCH_URL=https://laptop.example.ts.net:9443
+export HISTORY_SEARCH_KEY_FILE="$HOME/.config/history-search/reader.key"
+/path/to/.venv/bin/python /path/to/remote_mcp.py
+```
+
+- Keep the key outside the checkout, owned by the MCP user, mode `0600`. Use a private directory
+  and separate OS users or containers for web agents. Do not give them this file, MCP registration,
+  or shell access as the MCP user. File permissions cannot isolate processes sharing a user.
+- Only `search_history`, `read_context`, `read_message` and `archive_status` are available.
+  A key can read archive text and source paths. An unreachable laptop gives an explicit MCP error.
+- The defaults above apply per key. Edit `requests_per_minute` and `max_chars` in
+  `~/.config/history-search/remote/reader.json` (0600, stores only a digest and limits).
+  Changes apply on the next request. The rolling 60-second counter resets on restart.
+  The cap covers the whole JSON result in Unicode characters. Follow `next_offset` or `next_start`
+  after truncation. A page too small for its metadata returns HTTP 413.
+- The same directory holds `audit.jsonl` (0600). Each POST logs UTC time, authenticated key ID,
+  tool, numeric options, string lengths, status and returned character count. An audit failure
+  blocks the response. Revoke immediately with `.venv/bin/python remote_server.py revoke reader`,
+  including after a failed key transfer.
+- For autostart, adjust the paths in [systemd user](contrib/history-remote.service) (Linux or
+  WSL with systemd) or [launchd](contrib/local.history-search.remote.plist) (macOS). Install in
+  `~/.config/systemd/user/` and run `systemctl --user daemon-reload && systemctl --user enable --now history-remote`,
+  or use `~/Library/LaunchAgents/` and run
+  `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.history-search.remote.plist`.
+
 ## Tests
 
 ```sh
-.venv/bin/python -m unittest -v test_history
+.venv/bin/python -m unittest -v test_history test_remote
 .venv/bin/python smoke_mcp.py --query <a word in your archive>
 ```
 

@@ -6,7 +6,7 @@
 
 本機唯讀的 MCP server，讓 Claude Code、Codex 等 MCP 客戶端搜尋你過去的對話：Claude Code 與 Codex 的對話、Gemini CLI 的對話、ChatGPT 匯出檔，以及你自己的 markdown 筆記，全部放在同一個 SQLite 資料庫。每筆結果都指回原始出處：JSONL 是檔案和行號，ChatGPT 是 JSON pointer 和對話網址。
 
-不需要模型、embedding、API key，也不開網路 port。原始檔案不會被改動。
+預設的本機模式不需要模型、embedding、API key，也不開網路 port。原始檔案不會被改動。
 
 ## 安裝
 
@@ -75,10 +75,51 @@ markdown 來源可另加：`exclude`（要略過的資料夾名稱）、`project
 - 兩個字的中文、日文、韓文詞走另一個兩字一組的索引，所以搜 `記憶` 跟搜 `記憶整理` 一樣快。其他一到兩個字的詞會逐筆掃描。
 - 這是字面搜尋，不是語意搜尋：沒找到就換個說法。
 
+## 選用的 tailnet 遠端唯讀查詢
+
+資料庫留在筆電。匯入後在筆電的專案目錄執行以下指令，把 `archive@client` 換成雲端的 **MCP 專用系統帳號**。
+鑰匙只在產生時輸出一次，直接透過 SSH 管線寫入雲端檔案。每台用戶端使用不同代號與檔案。
+
+```sh
+.venv/bin/python remote_server.py issue reader --rpm 10 --max-chars 8000 |
+  ssh archive@client 'umask 077 && mkdir -p ~/.config/history-search && set -C && cat > ~/.config/history-search/reader.key'
+.venv/bin/python remote_server.py list
+.venv/bin/python remote_server.py serve
+```
+
+服務只聽 `127.0.0.1:8789`。另開終端機用 `tailscale serve status` 確認 HTTPS 埠未占用，再執行
+`tailscale serve --bg --https=9443 http://127.0.0.1:8789`。用 tailnet 存取規則限定用戶端，勿開 Funnel 或公網轉送。
+WSL 要在能連到該埠的一側執行 Serve，例如已開 localhost 轉送的 Windows 可用 `tailscale.exe`。
+
+雲端用 `uv sync` 安裝專案，或只複製 `remote_mcp.py` 並在 Python 3.11 以上環境安裝 `mcp>=1.12,<2`。
+在受信任的 MCP 設定裡指定以下兩個環境變數與 stdio 啟動指令。網址填 Serve 顯示的 HTTPS 網址。
+SSH 通道可用本機回環位址的 HTTP。
+
+```sh
+export HISTORY_SEARCH_URL=https://laptop.example.ts.net:9443
+export HISTORY_SEARCH_KEY_FILE="$HOME/.config/history-search/reader.key"
+/path/to/.venv/bin/python /path/to/remote_mcp.py
+```
+
+- 鑰匙放在版本庫外的私人目錄，擁有者是 MCP 帳號，權限須為 `0600`。能上網的成員要用不同系統帳號或隔離容器，
+  不給鑰匙檔、這份 MCP 設定或以 MCP 帳號執行指令的權限。同帳號下的程式無法靠檔案權限互相隔離。
+- 只提供 `search_history`、`read_context`、`read_message`、`archive_status`。持鑰匙可讀原文與來源路徑。
+  筆電離線時會明確回報「查不到原話；不要當成沒有紀錄」。
+- 上面是每把鑰匙的預設上限。編輯 `~/.config/history-search/remote/reader.json`（0600，只存雜湊與上限）的
+  `requests_per_minute`、`max_chars`，下次請求生效。次數計算最近 60 秒，重啟歸零。
+  字數計入整份 JSON 的 Unicode 字元。截短時可用 `next_offset` 或 `next_start` 續查，連出處都放不下時回 HTTP 413。
+- 同目錄的 `audit.jsonl`（0600）每次 POST 記錄 UTC 時間、驗證通過的鑰匙代號、工具、數值選項、字串長度、
+  狀態碼與回傳字數。紀錄寫入失敗就不回傳資料。執行 `.venv/bin/python remote_server.py revoke reader` 即可撤銷，
+  傳送鑰匙失敗時也要撤銷。
+- 要自動啟動，先修改範例路徑。Linux 或啟用 systemd 的 WSL 把 [systemd user 服務](contrib/history-remote.service)
+  放進 `~/.config/systemd/user/`，執行 `systemctl --user daemon-reload && systemctl --user enable --now history-remote`。
+  macOS 把 [launchd 設定](contrib/local.history-search.remote.plist) 放進 `~/Library/LaunchAgents/`，執行
+  `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.history-search.remote.plist`。
+
 ## 測試
 
 ```sh
-.venv/bin/python -m unittest -v test_history
+.venv/bin/python -m unittest -v test_history test_remote
 .venv/bin/python smoke_mcp.py --query <你紀錄裡有的詞>
 ```
 

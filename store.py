@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -143,7 +144,7 @@ def search(query, provider="", role="", project="", after="", before="", include
     else:
         join=""; rank="0.0"
     pairs=[t for t in terms if CJK_PAIR.match(t)]
-    with connect(path) as c: use_pairs=bool(pairs) and not long and cjk_ready(c)
+    with closing(connect(path)) as c: use_pairs=bool(pairs) and not long and cjk_ready(c)
     for t in terms:
         # A bigram token exists exactly when the two characters are adjacent in the text, so no recheck.
         if use_pairs and t in pairs: continue
@@ -157,7 +158,7 @@ def search(query, provider="", role="", project="", after="", before="", include
     if after: where.append("m.timestamp>=?"); args.append(stamp(after))
     if before: where.append("m.timestamp<?"); args.append(stamp(before))
     if not include_tools: where.append("m.kind IN ('dialogue','document')")
-    with connect(path) as c:
+    with closing(connect(path)) as c:
         if use_pairs:
             where.insert(0,"k.id IN (SELECT rowid FROM cjk_index WHERE cjk_index MATCH ?)")
             args.insert(0," AND ".join('"'+t+'"' for t in pairs))
@@ -186,7 +187,7 @@ def search(query, provider="", role="", project="", after="", before="", include
 
 def read_message(message_id, start=0, max_chars=12000, path=DB):
     start=max(0,start); max_chars=max(1,min(max_chars,30000))
-    with connect(path) as c:
+    with closing(connect(path)) as c:
         out=source(c,message_id)
         body=c.execute("SELECT body FROM messages WHERE id=?",(message_id,)).fetchone()[0]
         out.update(text=body[start:start+max_chars],start=start,total_chars=len(body),next_start=start+max_chars if start+max_chars<len(body) else None)
@@ -195,7 +196,7 @@ def read_message(message_id, start=0, max_chars=12000, path=DB):
 
 def read_context(message_id, before=3, after=3, path=DB):
     before=max(0,min(before,10)); after=max(0,min(after,10))
-    with connect(path) as c:
+    with closing(connect(path)) as c:
         target=c.execute("SELECT * FROM messages WHERE id=?",(message_id,)).fetchone()
         if target is None: raise ValueError("Unknown message_id")
         provider=c.execute("SELECT provider FROM conversations WHERE id=?",(target["conversation_id"],)).fetchone()[0]
@@ -223,6 +224,6 @@ def read_context(message_id, before=3, after=3, path=DB):
 
 
 def stats(path=DB):
-    with connect(path) as c:
+    with closing(connect(path)) as c:
         counts=[dict(r) for r in c.execute("""SELECT v.provider,count(*) messages,count(DISTINCT v.id) conversations,min(nullif(m.timestamp,'')) earliest,max(m.timestamp) latest FROM messages m JOIN conversations v ON m.conversation_id=v.id GROUP BY v.provider""")]
         return {"database":str(path),"sources":counts,"files":c.execute("SELECT count(*) FROM files").fetchone()[0],"last_import":c.execute("SELECT max(imported_at) FROM files").fetchone()[0]}

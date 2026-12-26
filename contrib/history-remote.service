@@ -1,0 +1,13 @@
+# User unit. Adjust the checkout path if needed.
+[Unit]
+Description=history-search read-only loopback gateway
+
+[Service]
+ExecStart=%h/history-search/.venv/bin/python %h/history-search/remote_server.py serve
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target
