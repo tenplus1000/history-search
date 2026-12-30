@@ -291,18 +291,26 @@ def run(config_path=ROOT/"sources.json",db=DB,only=None,wait=120):
         c=connect(db,write=True); init(c)
         c.execute("CREATE TABLE IF NOT EXISTS file_parsers(path TEXT PRIMARY KEY, version TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS file_tails(path TEXT PRIMARY KEY, offset INTEGER, line INTEGER, sid TEXT, project TEXT, title TEXT, guard TEXT)")
-        with c:
-            checkpoint_ids=c.execute("SELECT DISTINCT message_id FROM origins WHERE instr(path,'/.ipynb_checkpoints/')>0").fetchall()
-            c.execute("DELETE FROM origins WHERE instr(path,'/.ipynb_checkpoints/')>0")
-            c.execute("DELETE FROM files WHERE instr(path,'/.ipynb_checkpoints/')>0")
-            c.execute("DELETE FROM file_parsers WHERE instr(path,'/.ipynb_checkpoints/')>0")
-            c.executemany("DELETE FROM messages WHERE id=? AND NOT EXISTS(SELECT 1 FROM origins o WHERE o.message_id=messages.id)",checkpoint_ids)
+        # One-time cleanup of notebook checkpoint copies imported before discover() skipped them. It scans every
+        # origin row (over a million), so it runs once and is remembered; repeating it made each watch round take
+        # 20+ seconds of disk reads, i.e. the 20-second watcher never stopped reading.
+        if not c.execute("SELECT 1 FROM meta WHERE key='checkpoint_cleanup_done'").fetchone():
+            with c:
+                checkpoint_ids=c.execute("SELECT DISTINCT message_id FROM origins WHERE instr(path,'/.ipynb_checkpoints/')>0").fetchall()
+                c.execute("DELETE FROM origins WHERE instr(path,'/.ipynb_checkpoints/')>0")
+                c.execute("DELETE FROM files WHERE instr(path,'/.ipynb_checkpoints/')>0")
+                c.execute("DELETE FROM file_parsers WHERE instr(path,'/.ipynb_checkpoints/')>0")
+                c.executemany("DELETE FROM messages WHERE id=? AND NOT EXISTS(SELECT 1 FROM origins o WHERE o.message_id=messages.id)",checkpoint_ids)
+                c.execute("INSERT OR REPLACE INTO meta VALUES('checkpoint_cleanup_done','1')")
         PROGRAM_SIDS.clear(); PROGRAM_SIDS.update(program_sids(config))
         # Ids added to the list since the last run: re-read their files in full so earlier lines get the new role.
         c.execute("CREATE TABLE IF NOT EXISTS program_seen(sid TEXT PRIMARY KEY)")
         fresh=PROGRAM_SIDS-{r[0] for r in c.execute("SELECT sid FROM program_seen")}
         updated=skipped=failed=0
-        for spec,p in discover(config):
+        # A watch round only reads tailable sources: skip the others before globbing, so thousands of notes and
+        # the Windows-side ChatGPT exports are not listed and stat'ed every few seconds.
+        wanted={**config,"sources":[x for x in config["sources"] if not only or x.get("provider_from") or x.get("format")=="turns" or x.get("provider") in only]}
+        for spec,p in discover(wanted):
             if fresh and any(s in p.name for s in fresh):
                 with c:
                     for table in ("files","file_parsers","file_tails"): c.execute(f"DELETE FROM {table} WHERE path=?",(str(p),))
