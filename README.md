@@ -76,6 +76,10 @@ folder per source, for example `"path": ".../turns-remote", "glob": "*/*.jsonl",
 hosted elsewhere syncs into its own folder: a newly connected one is searchable without changing the config.
 See `sources.example.json`.
 
+Any source can set `"watch_every"` (seconds) so the live-sync watcher lists it less often than every round,
+for example `300` for session folders on a Windows drive seen from WSL, where each listing crosses into Windows.
+A normal import still reads it every time.
+
 Conversations whose "user" side is a program (a tool's test run, a page relaying for the person) can be
 listed in `program-conversations.txt` next to `sources.json` (one conversation id per line, `#` starts a
 comment; another file can be set with the top-level key `program_conversations`). Their user messages are

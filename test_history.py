@@ -143,6 +143,20 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(len(store.search("第三句",path=db)["results"]),1)
         self.assertEqual(len(store.search("第一句",path=db)["results"]),1)     # nothing lost or doubled
 
+    def test_watch_every_lists_a_slow_source_less_often(self):
+        folder=self.root/"win"; folder.mkdir(); p=folder/"s.jsonl"
+        row=lambda u,t: json.dumps({"type":"user","uuid":u,"sessionId":"w1","cwd":"/w","timestamp":"2026-12-31T01:00:00Z","message":{"role":"user","content":t}},ensure_ascii=False)+"\n"
+        p.write_text(row("a","窗外第一句"))
+        conf=self.sources({"provider":"claude","path":str(folder),"glob":"*.jsonl","watch_every":300}); db=self.root/"every.sqlite3"
+        imp.LAST_LISTED.clear()
+        imp.run(conf,db,only=imp.TAILABLE)
+        with p.open("a") as f: f.write(row("b","窗外第二句"))
+        imp.run(conf,db,only=imp.TAILABLE)                                  # within 300 s: not listed
+        self.assertEqual(len(store.search("窗外第二句",path=db)["results"]),0)
+        imp.run(conf,db)                                                    # a full run always reads it
+        self.assertEqual(len(store.search("窗外第二句",path=db)["results"]),1)
+        imp.LAST_LISTED.clear()
+
     def test_codex_session_id_survives_tail_import(self):
         folder=self.root/"cx"; folder.mkdir(); p=folder/"rollout-1.jsonl"
         meta=json.dumps({"type":"session_meta","payload":{"id":"real-id","cwd":"/w"}})+"\n"

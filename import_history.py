@@ -245,6 +245,7 @@ def discover(config):
 
 TAILABLE=("claude","codex","gemini","rooms")
 PROGRAM_SIDS=set()
+LAST_LISTED={}      # watcher: when each source with watch_every was last listed
 
 
 def program_sids(config):
@@ -309,7 +310,16 @@ def run(config_path=ROOT/"sources.json",db=DB,only=None,wait=120):
         updated=skipped=failed=0
         # A watch round only reads tailable sources: skip the others before globbing, so thousands of notes and
         # the Windows-side ChatGPT exports are not listed and stat'ed every few seconds.
-        wanted={**config,"sources":[x for x in config["sources"] if not only or x.get("provider_from") or x.get("format")=="turns" or x.get("provider") in only]}
+        # A source may set "watch_every" (seconds) to be listed less often by the watcher, e.g. folders on a
+        # Windows drive, where every stat crosses into Windows; a full (non-watch) run still reads it each time.
+        now=time.monotonic()
+        def due(x):
+            every=x.get("watch_every")
+            if not only or not every: return True
+            key=(x["path"],x["glob"])
+            if now-LAST_LISTED.get(key,-1e18)<every: return False
+            LAST_LISTED[key]=now; return True
+        wanted={**config,"sources":[x for x in config["sources"] if (not only or x.get("provider_from") or x.get("format")=="turns" or x.get("provider") in only) and due(x)]}
         for spec,p in discover(wanted):
             if fresh and any(s in p.name for s in fresh):
                 with c:
